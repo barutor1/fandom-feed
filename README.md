@@ -1,6 +1,6 @@
 # fandom-feed
 
-One RSS feed for 10,000 Undertale, Deltarune and FNaF accounts on YouTube, SoundCloud and Spotify. It updates every 3 hours.
+One RSS feed for 10,000 Undertale, Deltarune and FNaF accounts on YouTube, SoundCloud and Spotify.
 
 | Feed | What's in it |
 |---|---|
@@ -9,9 +9,16 @@ One RSS feed for 10,000 Undertale, Deltarune and FNaF accounts on YouTube, Sound
 
 Accounts named after the games have all their uploads included. For the rest, only uploads whose titles mention the games are. Set `ON_TOPIC_ONLY = False` in `build_feed.py` to include everything.
 
-## How it works
+## How often it updates
 
-- `accounts.json` is the account list. Add or remove a line to change what the feed follows.
-- `build_feed.py` reads each account's RSS feed. Spotify has none, and some SoundCloud users leave theirs off, so it reads their public pages instead.
-- `.github/workflows/update.yml` runs it and publishes the result to the `feed` branch. To update right away, use **Actions → Update feed → Run workflow**.
-- Accounts that have been quiet for over a year are checked once a day.
+A run starts every 3 hours. To start one right away, use **Actions → Update feed → Run workflow**.
+
+- YouTube channels and SoundCloud accounts with RSS are checked in every run.
+- Spotify has no RSS, and some SoundCloud users leave theirs off. Their public pages are read instead, slowly, so each of these accounts is checked about once a day.
+- Accounts with nothing new for a year are also checked once a day.
+
+## Files
+
+- `accounts.json` is the account list, one account a line. Add or remove a line to change what the feed follows. A line needs `platform`, `id`, `name` and `url`; `id` is the YouTube channel ID, the SoundCloud user number or the Spotify artist ID. `"named": true` includes all of an account's uploads. `newest` is filled in once a month.
+- `build_feed.py` checks the accounts and writes the feeds.
+- `.github/workflows/update.yml` runs it and publishes the result to the `feed` branch.

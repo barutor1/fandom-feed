@@ -3,7 +3,6 @@ name: Update feed
 on:
   schedule:
     - cron: "17 */3 * * *" # every 3 hours
-    - cron: "47 4 1 * *" # monthly: also save the newest uploads to accounts.json
   workflow_dispatch:
   push:
     branches: [main]
@@ -20,6 +19,11 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      GIT_AUTHOR_NAME: github-actions[bot]
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      GIT_COMMITTER_NAME: github-actions[bot]
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -30,11 +34,11 @@ jobs:
       - name: Get the last published feed
         run: git clone -q --depth 1 --branch feed "https://github.com/$GITHUB_REPOSITORY" site || mkdir site
 
+      # Once a month, each account's newest upload is also saved to accounts.json on main.
       - name: Check the accounts
-        run: >-
-          python build_feed.py site
-          ${{ github.event_name != 'schedule' && '--all' || '' }}
-          ${{ github.event.schedule == '47 4 1 * *' && '--save-accounts' || '' }}
+        run: |
+          if [ "$(git log -1 --format=%ct)" -lt "$(date -d '30 days ago' +%s)" ]; then save=--save-accounts; fi
+          python build_feed.py site $save
 
       # One commit, replaced every time, so the repository does not grow.
       - name: Publish to the feed branch
@@ -45,11 +49,8 @@ jobs:
           rm -rf .git
           git init -q -b feed
           git add feed.xml latest.xml state.json
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Update feed"
+          git commit -q -m "Update feed"
           git push -q -f "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" feed
 
       - name: Save the newest uploads to accounts.json
-        if: github.event.schedule == '47 4 1 * *'
-        run: |
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Save newest uploads" accounts.json
-          git push -q
+        run: git diff --quiet || { git commit -q -m "Save newest uploads" accounts.json && git push -q; }
