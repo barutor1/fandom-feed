@@ -14,6 +14,7 @@ OUTPUT_DIR holds state.json from the previous run and receives:
 import base64
 import html
 import json
+import random
 import re
 import sys
 import threading
@@ -34,7 +35,8 @@ ON_TOPIC_ONLY = True  # False: include every upload, not just Undertale/Deltarun
 KEEP_DAYS = 3
 LATEST_ITEMS = 1000
 THREADS = {"youtube": 16, "soundcloud": 6, "spotify": 8}
-GIVE_UP_AFTER = 40  # refusals in a row before a platform is left alone until the next run
+GIVE_UP_AFTER = 40  # failures in a row before a platform is left alone until the next run
+TIME_LIMIT = 5 * 60  # seconds; accounts not reached by then keep what the last run had
 
 HERE = Path(__file__).parent
 REPO_URL = "https://github.com/barutor1/fandom-feed"
@@ -89,7 +91,9 @@ SPOTIFY_STATE = re.compile(r'<script id="initialState" type="text/plain">([^<]+)
 SPOTIFY_DATE = re.compile(r'music:release_date"\s+content="(\d{4}-\d\d-\d\d)')
 
 local = threading.local()
-refused = Counter()
+started = time.monotonic()
+failures = Counter()  # in a row, by platform
+answers = Counter()  # by platform and HTTP status, 0 when there was none
 
 
 class Unavailable(Exception):
@@ -101,28 +105,26 @@ def on_topic(text):
 
 
 def get(platform, url, agent=DESKTOP):
-    """Fetch a page, backing off when asked to and giving up on a platform that keeps refusing."""
+    """Fetch a page, backing off on errors and giving up on a platform that keeps failing."""
     if not hasattr(local, "session"):
         local.session = requests.Session()
     for attempt in range(3):
-        if refused[platform] >= GIVE_UP_AFTER:
-            raise Unavailable("platform is refusing requests")
+        if failures[platform] >= GIVE_UP_AFTER or time.monotonic() - started > TIME_LIMIT:
+            raise Unavailable("platform keeps failing, or time is up")
         try:
             r = local.session.get(url, headers={"User-Agent": agent, "Accept-Language": "en-US,en;q=0.9"}, timeout=20)
+            status = r.status_code
         except requests.RequestException:
-            time.sleep(1 + attempt)
-            continue
-        if r.status_code == 200:
-            refused[platform] = 0
+            status = 0
+        answers[platform, status] += 1
+        if status == 200:
+            failures[platform] = 0
             r.encoding = "utf-8"
             return r
-        if r.status_code in (403, 429):
-            refused[platform] += 1
-            time.sleep(5 * (attempt + 1))
-        elif r.status_code == 404:
+        if status == 404:
             break
-        else:
-            time.sleep(1 + attempt)
+        failures[platform] += 1
+        time.sleep((5 if status in (403, 429) else 1) * (attempt + 1))
     raise Unavailable(url)
 
 
@@ -261,6 +263,7 @@ def main():
     state = {key(a): saved.get(key(a)) or ([a["newest"]] if a.get("newest") else []) for a in accounts}
 
     due = [a for a in accounts if is_due(a, state[key(a)], "--all" in sys.argv)]
+    random.shuffle(due)  # so that a run cut short does not always miss the same accounts
     pools = {name: ThreadPoolExecutor(threads) for name, threads in THREADS.items()}
     checks = [(a, pools[a["platform"]].submit(check, a, state[key(a)])) for a in due]
     results = Counter()
@@ -274,7 +277,8 @@ def main():
         results[name, "new"] += sum(i[1] not in known for i in items)
         state[key(account)] = items
     for name in THREADS:
-        print(name, {k: results[name, k] for k in ("checked", "failed", "new")})
+        print(name, {k: results[name, k] for k in ("checked", "failed", "new")}, end=" ")
+        print("HTTP", {status: n for (platform, status), n in answers.items() if platform == name})
         if results[name, "failed"] > results[name, "checked"]:
             print(f"::warning::{name}: most accounts could not be read in this run")
 
