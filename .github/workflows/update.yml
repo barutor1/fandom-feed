@@ -1,0 +1,54 @@
+name: Update feed
+
+on:
+  schedule:
+    - cron: "17 */3 * * *" # every 3 hours
+    - cron: "47 4 1 * *" # monthly: also save the newest uploads to accounts.json
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [accounts.json, build_feed.py, .github/workflows/update.yml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-feed
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install requests
+
+      - name: Get the last published feed
+        run: git clone -q --depth 1 --branch feed "https://github.com/$GITHUB_REPOSITORY" site || mkdir site
+
+      - name: Check the accounts
+        run: >-
+          python build_feed.py site
+          ${{ github.event_name != 'schedule' && '--all' || '' }}
+          ${{ github.event.schedule == '47 4 1 * *' && '--save-accounts' || '' }}
+
+      # One commit, replaced every time, so the repository does not grow.
+      - name: Publish to the feed branch
+        working-directory: site
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          rm -rf .git
+          git init -q -b feed
+          git add feed.xml latest.xml state.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Update feed"
+          git push -q -f "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" feed
+
+      - name: Save the newest uploads to accounts.json
+        if: github.event.schedule == '47 4 1 * *'
+        run: |
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Save newest uploads" accounts.json
+          git push -q
